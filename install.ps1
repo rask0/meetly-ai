@@ -77,30 +77,7 @@ try {
 }
 
 # ------------------------------------------------------------------
-# 2. Check FFmpeg
-# ------------------------------------------------------------------
-Write-Step "Checking FFmpeg..."
-$ffmpegPath = Get-Command ffmpeg -ErrorAction SilentlyContinue
-if ($ffmpegPath) {
-    Write-Ok "Found: $($ffmpegPath.Source)"
-} else {
-    Write-Warn "FFmpeg not found in PATH."
-    $installFF = Read-Host "    Install FFmpeg via winget? (Y/n)"
-    if ($installFF -ne 'n' -and $installFF -ne 'N') {
-        try {
-            winget install --id Gyan.FFmpeg --source winget --silent --accept-package-agreements --accept-source-agreements
-            Write-Ok "FFmpeg installed. Restart your terminal if PATH is not updated."
-        } catch {
-            Write-Warn "winget install failed. Download manually: https://ffmpeg.org/download.html"
-            Write-Warn "Extract to C:\ffmpeg and add C:\ffmpeg\bin to your PATH."
-        }
-    } else {
-        Write-Warn "Skipping FFmpeg. sounddevice fallback will still work for audio capture."
-    }
-}
-
-# ------------------------------------------------------------------
-# 3. Check CUDA / GPU
+# 2. Check CUDA / GPU
 # ------------------------------------------------------------------
 Write-Step "Checking GPU/CUDA support..."
 $nvidiaSmi = Get-Command nvidia-smi -ErrorAction SilentlyContinue
@@ -110,12 +87,11 @@ if ($nvidiaSmi) {
     Write-Ok "CUDA acceleration will be used for the Whisper large model."
 } else {
     Write-Warn "NVIDIA GPU not detected - CPU-only mode."
-    Write-Warn "Large model on CPU: ~30s per 5s chunk. GPU strongly recommended."
-    Write-Warn "AMD users: install onnxruntime-directml for DirectML acceleration."
+    Write-Warn "large-v3 is too slow for live use on a CPU. Set whisper_model to small in config.json."
 }
 
 # ------------------------------------------------------------------
-# 4. Create project directories FIRST
+# 3. Create project directories FIRST
 #    (before pip runs, and before the model download)
 # ------------------------------------------------------------------
 Write-Step "Creating project directories..."
@@ -141,7 +117,7 @@ foreach ($dirName in $dirsToCreate) {
 }
 
 # ------------------------------------------------------------------
-# 5. Install Python dependencies
+# 4. Install Python dependencies
 # ------------------------------------------------------------------
 Write-Step "Installing Python dependencies..."
 $reqFile = Join-Path $ScriptDir "requirements.txt"
@@ -162,7 +138,7 @@ try {
 }
 
 # ------------------------------------------------------------------
-# 6. VB-Audio Virtual Cable
+# 5. VB-Audio Virtual Cable
 # ------------------------------------------------------------------
 Write-Step "VB-Audio Virtual Cable setup..."
 Write-Host ""
@@ -191,91 +167,21 @@ Write-Host "  Use headphones during meetings (or VoiceMeeter for split routing).
 Write-Host ""
 
 # ------------------------------------------------------------------
-# 7. Download Whisper large model
+# 6. Download the speech model
 # ------------------------------------------------------------------
-Write-Step "Downloading Whisper GGML large model (required for Albanian/Shqip)..."
-
-$modelsDir   = Join-Path $ScriptDir "models"
-$modelScript = Join-Path $modelsDir "download-ggml-model.cmd"
-$modelFile   = Join-Path $modelsDir "ggml-large.bin"
-$modelUrl    = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large.bin"
-
-if (Test-Path $modelFile) {
-    $sizeMB = [math]::Round((Get-Item $modelFile).Length / 1MB, 0)
-    Write-Ok "Model already downloaded: $modelFile ($sizeMB MB)"
-} else {
-    Write-Host ""
-    Write-Host "  Albanian requires the LARGE model for good accuracy." -ForegroundColor White
-    Write-Host "  Medium/small models misrecognise Albanian digraphs" -ForegroundColor Yellow
-    Write-Host "  (xh, gj, nj, ll, rr, sh, zh, th, dh) and Gheg/Tosk dialects." -ForegroundColor Yellow
-    Write-Host "  GPU with 6+ GB VRAM recommended for real-time speed." -ForegroundColor White
-    Write-Host ""
-    $downloadModel = Read-Host "  Download large model (~3.1 GB)? (Y/n)"
-
-    if ($downloadModel -ne 'n' -and $downloadModel -ne 'N') {
-        Write-Host "  Target: $modelFile" -ForegroundColor DarkGray
-        Write-Host "  This may take 5-15 minutes..." -ForegroundColor White
-
-        $downloaded = $false
-
-        # Attempt 1: run the batch helper script
-        if (Test-Path $modelScript) {
-            Write-Host "  Using download-ggml-model.cmd..." -ForegroundColor DarkGray
-            $proc = Start-Process -FilePath "cmd.exe" `
-                -ArgumentList "/c `"$modelScript`" large" `
-                -WorkingDirectory $modelsDir `
-                -Wait -PassThru -NoNewWindow
-            if ((Test-Path $modelFile) -and (Get-Item $modelFile).Length -gt 100MB) {
-                $downloaded = $true
-            } else {
-                Write-Warn "Batch script did not produce the file; falling back to PowerShell download."
-            }
-        }
-
-        # Attempt 2: PowerShell Invoke-WebRequest directly
-        if (-not $downloaded) {
-            Write-Host "  Downloading via PowerShell (Invoke-WebRequest)..." -ForegroundColor DarkGray
-            try {
-                [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-                $ProgressPreference = 'Continue'
-                Invoke-WebRequest -Uri $modelUrl -OutFile $modelFile -UseBasicParsing
-                if ((Test-Path $modelFile) -and (Get-Item $modelFile).Length -gt 100MB) {
-                    $downloaded = $true
-                }
-            } catch {
-                Write-Warn "Invoke-WebRequest failed: $_"
-            }
-        }
-
-        # Attempt 3: curl (ships with Windows 10/11)
-        if (-not $downloaded) {
-            $curlExe = Get-Command curl.exe -ErrorAction SilentlyContinue
-            if ($curlExe) {
-                Write-Host "  Downloading via curl..." -ForegroundColor DarkGray
-                & curl.exe -L --progress-bar -o $modelFile $modelUrl
-                if ((Test-Path $modelFile) -and (Get-Item $modelFile).Length -gt 100MB) {
-                    $downloaded = $true
-                }
-            }
-        }
-
-        if ($downloaded) {
-            $sizeMB = [math]::Round((Get-Item $modelFile).Length / 1MB, 0)
-            Write-Ok "Model downloaded: $modelFile ($sizeMB MB)"
-        } else {
-            Write-Warn "Automatic download failed. Please download manually:"
-            Write-Warn "  URL : $modelUrl"
-            Write-Warn "  Save to: $modelFile"
-        }
+Write-Step "Downloading the large-v3 speech model (about 3 GB, once)..."
+$downloadModel = Read-Host "  Download now? Otherwise it downloads at first start. (Y/n)"
+if ($downloadModel -ne 'n' -and $downloadModel -ne 'N') {
+    & python -c "from faster_whisper import download_model; download_model('large-v3')"
+    if ($LASTEXITCODE -eq 0) {
+        Write-Ok "Model downloaded."
     } else {
-        Write-Warn "Skipping model download."
-        Write-Warn "Download it later with:  cd models && download-ggml-model.cmd large"
-        Write-Warn "NOTE: small/medium models give significantly worse results for Albanian."
+        Write-Warn "Download failed. Meetly AI will try again at first start."
     }
 }
 
 # ------------------------------------------------------------------
-# 8. Desktop shortcut
+# 7. Desktop shortcut
 # ------------------------------------------------------------------
 Write-Step "Creating desktop shortcut..."
 try {
@@ -295,7 +201,7 @@ try {
 }
 
 # ------------------------------------------------------------------
-# 9. Optional auto-start via Task Scheduler
+# 8. Optional auto-start via Task Scheduler
 # ------------------------------------------------------------------
 Write-Step "Auto-start configuration..."
 $autoStart = Read-Host "  Register Meetly AI to start automatically with Windows? (Y/n)"

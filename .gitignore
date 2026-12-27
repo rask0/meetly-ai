@@ -9,7 +9,6 @@ recordings/
 
 # Speech models are downloaded, not stored here
 models/*
-!models/*.cmd
 *.bin
 *.pt
 

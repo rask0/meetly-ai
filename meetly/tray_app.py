@@ -302,12 +302,12 @@ class MeetlyTrayApp:
         self._model_var = tk.StringVar(value=self.config.whisper_model)
         model_combo = ttk.Combobox(
             model_frame, textvariable=self._model_var,
-            values=["tiny", "base", "small", "medium", "large"], state="readonly", width=15
+            values=["small", "medium", "large-v3"], state="readonly", width=15
         )
         model_combo.grid(row=0, column=1, sticky="w", pady=4)
 
         self._gpu_var = tk.BooleanVar(value=self.config.use_gpu)
-        ttk.Checkbutton(model_frame, text="Use GPU (CUDA/DirectML)", variable=self._gpu_var).grid(
+        ttk.Checkbutton(model_frame, text="Use NVIDIA GPU", variable=self._gpu_var).grid(
             row=1, column=0, columnspan=2, sticky="w", pady=4
         )
 
@@ -342,9 +342,9 @@ class MeetlyTrayApp:
         device_entry = ttk.Entry(audio_frame, textvariable=self._device_var, width=38)
         device_entry.grid(row=0, column=1, sticky="w", pady=4)
 
-        ttk.Label(audio_frame, text="Chunk Duration (s):").grid(row=1, column=0, sticky="w", pady=4)
-        self._chunk_var = tk.DoubleVar(value=self.config.audio_chunk_seconds)
-        ttk.Spinbox(audio_frame, from_=1.0, to=30.0, increment=0.5, textvariable=self._chunk_var, width=6).grid(
+        ttk.Label(audio_frame, text="Longest piece (s):").grid(row=1, column=0, sticky="w", pady=4)
+        self._max_piece_var = tk.DoubleVar(value=self.config.max_piece_seconds)
+        ttk.Spinbox(audio_frame, from_=8.0, to=30.0, increment=1.0, textvariable=self._max_piece_var, width=6).grid(
             row=1, column=1, sticky="w"
         )
 
@@ -398,7 +398,7 @@ class MeetlyTrayApp:
         self.config.whisper_language = self._lang_var.get()
         self.config.whisper_threads = self._threads_var.get()
         self.config.audio_device = self._device_var.get()
-        self.config.audio_chunk_seconds = self._chunk_var.get()
+        self.config.max_piece_seconds = self._max_piece_var.get()
         self.config.output_dir = self._output_dir_var.get()
         self.config.export_txt = self._export_txt_var.get()
         self.config.export_srt = self._export_srt_var.get()

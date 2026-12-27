@@ -26,14 +26,9 @@ class AudioCapture:
         self._stop_event = threading.Event()
         self._thread: Optional[threading.Thread] = None
 
+        # Called about ten times a second with 16 kHz mono float32 audio
         self.on_audio_chunk: Optional[Callable[[np.ndarray], None]] = None
 
-        # Target chunk size for Whisper (at 16 kHz)
-        self._chunk_samples_16k = int(config.audio_chunk_seconds * WHISPER_RATE)
-        self._overlap_samples_16k = int(config.audio_overlap_seconds * WHISPER_RATE)
-
-        self._buffer_16k = np.zeros(0, dtype=np.float32)
-        self._native_rate: Optional[int] = None
 
     # ------------------------------------------------------------------
     # Public API
@@ -44,7 +39,6 @@ class AudioCapture:
             logger.warning("AudioCapture already running.")
             return
         self._stop_event.clear()
-        self._buffer_16k = np.zeros(0, dtype=np.float32)
         self._thread = threading.Thread(
             target=self._capture_loop, daemon=True, name="AudioCapture"
         )
@@ -55,7 +49,6 @@ class AudioCapture:
         self._stop_event.set()
         if self._thread:
             self._thread.join(timeout=5)
-        self._buffer_16k = np.zeros(0, dtype=np.float32)
         logger.info("AudioCapture stopped.")
 
     # ------------------------------------------------------------------
@@ -79,7 +72,6 @@ class AudioCapture:
 
         dev_info = devices[dev_idx]
         native_rate = int(dev_info["default_samplerate"])
-        self._native_rate = native_rate
 
         logger.info(
             f"Capturing from [{dev_idx}] {dev_info['name']} "
@@ -99,7 +91,8 @@ class AudioCapture:
                 mono = indata[:, 0].astype(np.float32)
             # Resample to 16 kHz
             resampled = _resample(mono, native_rate, WHISPER_RATE)
-            self._ingest_samples(resampled)
+            if self.on_audio_chunk:
+                self.on_audio_chunk(resampled)
 
         with sd.InputStream(
             device=dev_idx,
@@ -114,32 +107,6 @@ class AudioCapture:
                 time.sleep(0.1)
 
         logger.info("sounddevice stream closed.")
-
-    # ------------------------------------------------------------------
-    # Buffering and chunking (operates at 16 kHz)
-    # ------------------------------------------------------------------
-
-    def _ingest_samples(self, samples_16k: np.ndarray):
-        """Accumulate 16 kHz samples and emit fixed-size chunks to Whisper."""
-        self._buffer_16k = np.concatenate([self._buffer_16k, samples_16k])
-
-        while len(self._buffer_16k) >= self._chunk_samples_16k:
-            chunk = self._buffer_16k[: self._chunk_samples_16k].copy()
-            self._buffer_16k = self._buffer_16k[
-                self._chunk_samples_16k - self._overlap_samples_16k :
-            ]
-            logger.debug(
-                f"Emitting chunk: {len(chunk)} samples "
-                f"({len(chunk)/WHISPER_RATE:.1f}s), "
-                f"RMS={np.sqrt(np.mean(chunk**2)):.4f}"
-            )
-            if self.on_audio_chunk:
-                try:
-                    self.on_audio_chunk(chunk)
-                except Exception as e:
-                    logger.error(f"on_audio_chunk callback error: {e}", exc_info=True)
-            else:
-                logger.warning("on_audio_chunk is None — chunk discarded! Check wiring in main.py.")
 
     # ------------------------------------------------------------------
     # Helpers

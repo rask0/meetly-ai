@@ -1,7 +1,7 @@
-# Meetly AI - Python Dependencies
+# Meetly AI - Python dependencies
 # Install with: pip install -r requirements.txt
 
-# Core audio capture
+# Audio capture
 sounddevice>=0.4.6
 numpy>=1.24.0
 
@@ -12,22 +12,9 @@ Pillow>=10.0.0
 # Process monitoring (Teams detection)
 psutil>=5.9.0
 
-# ---------------------------------------------------------------
-# Whisper transcription
-# ---------------------------------------------------------------
-openai-whisper>=20231117
-
-# PyTorch with CUDA 12.1 — for NVIDIA GPU (RTX 4060 and others)
-# Install with the special index URL:
-#   pip install torch --index-url https://download.pytorch.org/whl/cu121
-#
-# To verify GPU is working after install:
-#   python -c "import torch; print(torch.cuda.is_available()); print(torch.cuda.get_device_name(0))"
-#
-torch>=2.1.0
-
-# ---------------------------------------------------------------
-# Optional: pywhispercpp (faster than openai-whisper but requires
-# Visual C++ Build Tools + CMake to compile. Only use if needed.)
-# ---------------------------------------------------------------
-# pywhispercpp>=1.2.0
+# Speech recognition. PyTorch is not needed.
+faster-whisper>=1.2.1,<2
+# 4.6.3 is the first version that needs no cuDNN on the GPU
+ctranslate2>=4.6.3,<5
+# NVIDIA maths library for GPU mode. 12.9.2.10 has a Windows build; 12.9.3 does not.
+nvidia-cublas-cu12==12.9.2.10; sys_platform == "win32"

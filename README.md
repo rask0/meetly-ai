@@ -3,7 +3,7 @@
 **Offline Albanian (Shqip) meeting transcription for Microsoft Teams on Windows.**
 
 Meetly AI captures Teams meeting audio in real-time, transcribes it locally using
-[OpenAI Whisper](https://github.com/openai/whisper), and exports timestamped transcripts,
+Whisper `large-v3` on [faster-whisper](https://github.com/SYSTRAN/faster-whisper), and exports timestamped transcripts,
 subtitles, and notes — automatically, every meeting. No cloud, no API keys, fully private.
 
 ---
@@ -14,8 +14,9 @@ subtitles, and notes — automatically, every meeting. No cloud, no API keys, fu
 Teams audio
     → VB-Audio Virtual Cable (audio routing)
     → Meetly AI audio capture (native sample rate → resampled to 16 kHz)
-    → OpenAI Whisper large-v3 (local inference, GPU or CPU)
-    → Transcript segments (Albanian language pinned: sq)
+    → Cut into pieces at natural pauses (Silero voice detection)
+    → Whisper large-v3 on faster-whisper (local, GPU or CPU, language pinned: sq)
+    → Transcript segments with exact times
     → Export: .txt / .srt / .json / .md
 ```
 
@@ -28,7 +29,7 @@ Teams audio
 | OS | Windows 10 | Windows 11 |
 | Python | 3.9+ | 3.11+ |
 | RAM | 8 GB | 16 GB+ |
-| GPU | — | NVIDIA RTX (6 GB+ VRAM) |
+| GPU | — | NVIDIA RTX (4 GB+ VRAM) |
 | Disk | 4 GB free | 6 GB free |
 
 **Required software:**
@@ -67,8 +68,7 @@ meetly-ai\
     note_manager.py
     tray_app.py
     autostart.py
-  models\
-    download-ggml-model.cmd
+    segmenter.py
 ```
 
 ### 2. Install Python dependencies
@@ -77,30 +77,15 @@ meetly-ai\
 pip install -r requirements.txt
 ```
 
-### 3. Install PyTorch
+This includes the NVIDIA library needed for GPU mode. PyTorch and FFmpeg are not needed.
 
-**NVIDIA GPU (recommended):**
-```powershell
-pip install torch --index-url https://download.pytorch.org/whl/cu121
-```
-
-**CPU only:**
-```powershell
-pip install torch --index-url https://download.pytorch.org/whl/cpu
-```
-
-Verify your GPU is detected:
-```powershell
-python -c "import torch; print(torch.cuda.is_available()); print(torch.cuda.get_device_name(0))"
-```
-
-### 4. Install VB-Audio Virtual Cable
+### 3. Install VB-Audio Virtual Cable
 
 1. Download from [https://vb-audio.com/Cable/](https://vb-audio.com/Cable/)
 2. Right-click `VBCABLE_Setup_x64.exe` → **Run as Administrator**
 3. Click **Install Driver** and reboot when prompted
 
-### 5. Configure Teams audio routing
+### 4. Configure Teams audio routing
 
 In Microsoft Teams → **Settings** → **Devices**:
 
@@ -112,7 +97,7 @@ In Microsoft Teams → **Settings** → **Devices**:
 > ⚠️ Teams audio will go through the virtual cable and won't play through physical speakers.
 > Use headphones, or see [VoiceMeeter split routing](#voicemeeter-split-routing) below.
 
-### 6. Start Meetly AI
+### 5. Start Meetly AI
 
 ```powershell
 cd C:\Users\YourName\meetly-ai
@@ -121,10 +106,8 @@ start.bat
 
 Or double-click `start.bat`. The 🎙️ icon appears in the system tray.
 
-On first start, Whisper `large-v3` (~3 GB) downloads automatically to:
-```
-C:\Users\YourName\.cache\whisper\large-v3.pt
-```
+On first start, the speech model (about 3 GB) downloads from Hugging Face into your user
+cache folder. Audio recorded while the model loads is kept and transcribed afterwards.
 
 ---
 
@@ -170,9 +153,10 @@ Edit `config.json` in the project root. Key settings:
   "use_gpu": true,
   "whisper_language": "sq",
   "audio_device": "CABLE Output (VB-Audio Virtual Cable)",
-  "audio_chunk_seconds": 8.0,
-  "audio_overlap_seconds": 1.0,
-  "silence_threshold": 0.008,
+  "beam_size": 5,
+  "min_silence_ms": 500,
+  "min_piece_seconds": 4.0,
+  "max_piece_seconds": 20.0,
   "teams_poll_interval": 3.0,
   "export_txt": true,
   "export_srt": true,
@@ -182,70 +166,53 @@ Edit `config.json` in the project root. Key settings:
 
 | Key | Description |
 |---|---|
-| `whisper_model` | Model name: `large-v3` (best), `large`, `medium`, `small` |
-| `whisper_model_path` | Leave empty — openai-whisper manages its own cache |
+| `whisper_model` | `large-v3` (recommended), `medium`, `small` |
+| `whisper_model_path` | Folder of a converted model, such as an Albanian fine-tune. Overrides `whisper_model` |
 | `use_gpu` | `true` to use CUDA GPU, `false` for CPU only |
 | `whisper_language` | Always `"sq"` for Albanian. Do not change to `"auto"` |
 | `audio_device` | Must match the VB-Audio Cable output device name exactly |
-| `audio_chunk_seconds` | Length of each transcription chunk (8s recommended) |
-| `silence_threshold` | RMS below this value is treated as silence and skipped |
+| `beam_size` | Candidates compared while decoding. 1 was no faster than 5 in testing |
+| `min_silence_ms` | Silence that counts as a pause |
+| `min_piece_seconds` | Shorter pieces wait for more speech, unless a long pause follows |
+| `max_piece_seconds` | Speech without a pause is cut at this length |
 | `teams_poll_interval` | How often (seconds) to check for Teams meetings |
 
 ---
 
-## Hardware Guide
+## Speed
 
-### NVIDIA RTX (recommended)
+Measured on an RTX 4060 Laptop GPU (8 GB), plugged in, with 5 minutes of public Albanian
+speech cut at pauses. Times are scaled up to one hour of audio.
 
-Any RTX card with 6+ GB VRAM runs `large-v3` in real-time:
-
-```json
-{ "whisper_model": "large-v3", "use_gpu": true }
-```
-
-| Card | VRAM | Load time | Per-chunk |
-|---|---|---|---|
-| RTX 4060 Laptop | 8 GB | ~16s | ~2-3s |
-| RTX 3060 | 12 GB | ~15s | ~2-3s |
-| RTX 4090 | 24 GB | ~10s | ~1s |
-
-Install CUDA PyTorch: `pip install torch --index-url https://download.pytorch.org/whl/cu121`
-
-### CPU only (no GPU or old GPU)
-
-The NVIDIA GT 710 and similar old/small GPUs are **not supported** — they have too little
-VRAM and PyTorch dropped support for Kepler-era GPUs. Use CPU mode instead:
-
-```json
-{ "whisper_model": "small", "use_gpu": false, "whisper_threads": 4 }
-```
-
-Recommended models by CPU:
-
-| CPU | Model | Per-chunk |
+| Setup | Time per hour of audio | Peak GPU memory |
 |---|---|---|
-| i7 13th gen (8+ cores) | `medium` | ~15s |
-| i5 7th-10th gen (4 cores) | `small` | ~10s |
-| Anything slower | `base` | ~5s |
+| Previous version (openai-whisper, 8-second chunks) | about 92 min | 7.9 GB |
+| faster-whisper `large-v3` | 6.7 min | 2.0 GB |
 
-Download the small model for openai-whisper:
-```powershell
-python -c "import whisper; whisper.load_model('small')"
+Keep the laptop plugged in. On battery, the same GPU was limited to 30 W of its 75 W.
+
+Without an NVIDIA GPU, Meetly runs on the CPU and tells you so. `large-v3` is too slow for
+live use there, so choose a smaller model:
+
+```json
+{ "whisper_model": "small", "use_gpu": false }
 ```
 
 ---
 
-## Whisper Model Comparison for Albanian
+## Choosing a model for Albanian
 
-| Model | Size | Albanian accuracy | Notes |
-|---|---|---|---|
-| `tiny` | 390 MB | Poor | Many substitution errors on digraphs |
-| `base` | 500 MB | Low | Usable for notes, not transcription |
-| `small` | 1 GB | Acceptable | Good for CPU-only machines |
-| `medium` | 2.5 GB | Good | Fine for most meetings |
-| `large` | 2.9 GB | Very good | Solid baseline |
-| `large-v3` | 2.9 GB | **Best** | **Recommended** — best multilingual coverage |
-| `large-v3-turbo` | 1.6 GB | Very good | ~2× faster, ~5% less accurate than v3 |
+`large-v3` is the recommended model. The standard `large-v3-turbo` is faster but got about a
+third of Albanian words wrong in a small published test. Turbo models fine-tuned for Albanian exist and can be used after
+converting them to the faster-whisper format:
+
+```powershell
+pip install "transformers[torch]"
+ct2-transformers-converter --model <model name> --output_dir models\my-model --copy_files tokenizer.json preprocessor_config.json --quantization int8_float16
+```
+
+Then set `"whisper_model_path": "models\\my-model"`. Compare the result with `large-v3` on
+one of your own meetings before relying on it.
 
 ### Why language must be pinned to `sq`
 
@@ -277,7 +244,7 @@ meetly-ai\
 Also ensure you are running `start.bat` from inside the `meetly-ai` folder,
 not from `C:\Windows\System32` or another location.
 
-### No transcript produced / `Chunks received: 0`
+### No transcript produced 
 
 The audio stream opens but receives no data. This is almost always a sample rate mismatch —
 the VB-Audio Cable runs at 44100 Hz or 48000 Hz, not 16000 Hz.
@@ -291,41 +258,22 @@ This scans all devices, shows live RMS levels, and tells you which device has ac
 If the Cable is silent, check Teams → Settings → Devices → Speaker is set to
 `CABLE Input (VB-Audio Virtual Cable)`.
 
-### Transcript is empty even though chunks were transcribed
+### "Meetly is running on the CPU, which is much slower"
 
-This was a race condition in older versions where `note_manager` marked the session
-inactive before `flush()` finished writing segments. Fixed in current version — ensure
-you have the latest `note_manager.py` and `tray_app.py`.
+Meetly could not use the NVIDIA GPU. The message shows the reason.
 
-### App exits with code `-1073741819`
+- **`cublas64_12.dll` not found:** run `pip install -r requirements.txt` again.
+- **No NVIDIA GPU was found:** update the NVIDIA driver, then check that `nvidia-smi` lists the GPU.
 
-This is a Windows access violation (segfault) from `pywhispercpp`. It is not installed
-by default and not required — `openai-whisper` is the primary backend. Ignore this if
-you see it in old logs. Current version probes `pywhispercpp` in a subprocess before
-trusting it; if it crashes the probe, it is skipped silently.
+### How fast is it on my computer?
 
-### `openai-whisper loaded on cpu` instead of `cuda`
-
-Either CUDA PyTorch is not installed, or `use_gpu` is `false` in config. Run:
-```powershell
-python -c "import torch; print(torch.cuda.is_available())"
-```
-If `False`: reinstall torch with the CUDA index URL:
-```powershell
-pip uninstall torch -y
-pip install torch --index-url https://download.pytorch.org/whl/cu121
-```
+`logs\meetly.log` shows the time taken for every piece and the backlog. The backlog should
+stay close to zero during a meeting.
 
 ### Meeting detected then ended after 3 seconds
 
 Old version bug — fixed in current `teams_monitor.py`. Meeting detection now requires
 8 seconds of sustained audio before starting, and 15 seconds of silence before ending.
-
-### Whisper model not found error
-
-`openai-whisper` manages its own model cache — you do **not** need to download GGML files.
-Ensure `whisper_model_path` is empty (`""`) in `config.json` and the model name is valid
-(`large-v3`, `large`, `medium`, `small`, etc.). The model downloads automatically on first run.
 
 ---
 
@@ -355,7 +303,7 @@ All processing is **100% local**:
 - No audio ever leaves your machine
 - No API keys, accounts, or subscriptions required
 - Transcripts stored only in `output\` on your disk
-- Internet access only for the initial model download from Hugging Face / OpenAI
+- Internet access only for the initial model download from Hugging Face
 
 ---
 
@@ -375,13 +323,13 @@ meetly-ai\
     config.py                 # Config dataclass + JSON load/save
     logger.py                 # Rotating file + console logging
     audio_capture.py          # Sounddevice capture at native rate + resample to 16 kHz
-    transcription_engine.py   # Whisper inference, silence gate, async queue
+    segmenter.py              # Cuts audio at pauses, keeps exact positions
+    transcription_engine.py   # faster-whisper model loading and transcription
     teams_monitor.py          # Teams process detection + debounced audio heuristic
     note_manager.py           # Segment accumulation + TXT/SRT/JSON/MD export
     tray_app.py               # System tray UI + meeting start/stop logic
     autostart.py              # Windows Task Scheduler registration
-  models\
-    download-ggml-model.cmd   # GGML downloader (for pywhispercpp, not needed for openai-whisper)
+  tests\                      # Run with: python -m pytest
   output\                     # Meeting transcripts (auto-created)
   logs\                       # Application logs (auto-created)
 ```

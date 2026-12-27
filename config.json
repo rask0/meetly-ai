@@ -7,10 +7,12 @@
   "use_gpu": true,
   "whisper_threads": 4,
   "whisper_language": "sq",
+  "beam_size": 5,
   "audio_device": "CABLE Output (VB-Audio Virtual Cable)",
   "audio_sample_rate": 16000,
-  "audio_chunk_seconds": 8.0,
-  "audio_overlap_seconds": 1.0,
+  "min_silence_ms": 500,
+  "min_piece_seconds": 4.0,
+  "max_piece_seconds": 20.0,
   "virtual_cable_enabled": true,
   "voicemeeter_mode": false,
   "teams_process_name": "ms-teams.exe",
@@ -21,6 +23,5 @@
   "export_json": true,
   "include_timestamps": true,
   "show_realtime_transcript": true,
-  "minimize_to_tray": true,
-  "silence_threshold": 0.008
+  "minimize_to_tray": true
 }

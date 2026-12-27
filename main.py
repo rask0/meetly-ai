@@ -79,6 +79,10 @@ def main():
         note_manager=note_manager,
     )
 
+    # Transcript lines go to the notes and the live window. The app wraps
+    # add_transcript_segment in its constructor, so this must come after it.
+    transcription_engine.on_transcript = note_manager.add_transcript_segment
+
     # Load model in background — tray shows immediately while model loads
     threading.Thread(
         target=transcription_engine.load_model, daemon=True, name="ModelLoader"

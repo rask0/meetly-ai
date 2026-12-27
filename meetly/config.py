@@ -7,7 +7,7 @@ import json
 import os
 import logging
 from pathlib import Path
-from dataclasses import dataclass, field, asdict
+from dataclasses import dataclass, field, fields, asdict
 from typing import Optional
 
 PROJECT_ROOT = Path(__file__).parent.parent
@@ -23,21 +23,24 @@ class Config:
     output_dir: str = str(PROJECT_ROOT / "output")
     logs_dir: str = str(PROJECT_ROOT / "logs")
 
-    # Whisper model
-    # NOTE: Albanian (sq) benefits from the large model for best accuracy.
-    # The medium model may occasionally confuse Albanian with other Balkan languages.
-    whisper_model: str = "large"                   # tiny/base/small/medium/large
-    whisper_model_path: str = ""                   # auto-resolved if empty
-    use_gpu: bool = True                           # enable CUDA/DirectML acceleration
-    whisper_threads: int = 4                       # CPU threads for whisper.cpp
+    # Speech model
+    # Albanian needs the large model: small models misspell a lot, and the
+    # standard turbo model is weak in Albanian.
+    whisper_model: str = "large-v3"                # small/medium/large-v3
+    whisper_model_path: str = ""                   # folder of a converted model; overrides whisper_model
+    use_gpu: bool = True                           # use the NVIDIA GPU
+    whisper_threads: int = 4                       # CPU threads when no GPU is used
     whisper_language: str = "sq"                   # ISO 639-1 code for Albanian (Shqip)
+    beam_size: int = 5                             # candidates compared while decoding
 
     # Audio
     audio_device: str = "CABLE Output (VB-Audio Virtual Cable)"
     audio_sample_rate: int = 16000
-    audio_chunk_seconds: float = 5.0               # seconds per transcription chunk
-    audio_overlap_seconds: float = 0.5             # overlap to avoid word cut-off
-    silence_threshold: float = 0.008              # RMS below this skips transcription (silence gate)
+
+    # Audio is cut at pauses into pieces of roughly min to max seconds
+    min_silence_ms: int = 500                      # silence that counts as a pause
+    min_piece_seconds: float = 4.0                 # shorter pieces wait for more speech
+    max_piece_seconds: float = 20.0                # non-stop speech is cut here
 
     # Virtual Cable / VoiceMeeter
     virtual_cable_enabled: bool = True
@@ -71,7 +74,9 @@ class Config:
             try:
                 with open(config_path, "r", encoding="utf-8") as f:
                     data = json.load(f)
-                instance = cls(**{k: v for k, v in data.items() if not k.startswith("_")})
+                # Ignore settings from older versions instead of rejecting the file
+                known = {f.name for f in fields(cls) if not f.name.startswith("_")}
+                instance = cls(**{k: v for k, v in data.items() if k in known})
                 instance._config_path = str(config_path)
                 logger.info(f"Config loaded from {config_path}")
                 return instance
@@ -91,14 +96,6 @@ class Config:
         with open(config_path, "w", encoding="utf-8") as f:
             json.dump(data, f, indent=2)
         logger.debug(f"Config saved to {config_path}")
-
-    @property
-    def resolved_model_path(self) -> Path:
-        """Return the full path to the GGML model file."""
-        if self.whisper_model_path:
-            return Path(self.whisper_model_path)
-        models_dir = Path(self.models_dir)
-        return models_dir / f"ggml-{self.whisper_model}.bin"
 
     def ensure_dirs(self):
         """Create required directories if they don't exist."""
