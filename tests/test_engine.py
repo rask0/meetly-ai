@@ -86,3 +86,23 @@ def test_settings_from_the_old_version_still_load(tmp_path):
     path = tmp_path / "config.json"
     path.write_text(json.dumps({"audio_chunk_seconds": 8.0, "audio_device": "My cable"}))
     assert Config.load(str(path)).audio_device == "My cable"
+
+
+@pytest.mark.parametrize(
+    "state, calls",
+    [("complete", [True]), ("interrupted", [True, False]), ("missing", [True, False])],
+)
+def test_goes_online_only_when_the_model_is_missing(monkeypatch, tmp_path, state, calls):
+    if state == "complete":
+        (tmp_path / "model.bin").touch()
+    seen = []
+
+    def download_model(name, local_files_only=False):
+        seen.append(local_files_only)
+        if local_files_only and state == "missing":
+            raise FileNotFoundError(name)
+        return str(tmp_path)
+
+    monkeypatch.setattr("faster_whisper.download_model", download_model)
+    assert TranscriptionEngine(Config())._find_model() == str(tmp_path)
+    assert seen == calls

@@ -95,7 +95,7 @@ class TranscriptionEngine:
         from faster_whisper import WhisperModel
 
         self._detect = silero_detector(self.config.min_silence_ms)
-        name = self.config.whisper_model_path or self.config.whisper_model
+        name = self._find_model()
 
         def load(device: str, compute_type: str):
             logger.info(f"Loading {name} with faster-whisper on {device} ({compute_type})...")
@@ -132,6 +132,23 @@ class TranscriptionEngine:
             self._report_error(
                 f"Meetly is running on the CPU, which is much slower.\n\nReason: {gpu_problem}"
             )
+
+    def _find_model(self) -> str:
+        """Folder of the speech model. Goes online only if it is not on this computer."""
+        from faster_whisper import download_model
+
+        name = self.config.whisper_model_path or self.config.whisper_model
+        if os.path.isdir(name):
+            return name
+        try:
+            folder = download_model(name, local_files_only=True)
+            # An interrupted download leaves a folder without the model itself.
+            if (Path(folder) / "model.bin").exists():
+                return folder
+        except Exception as e:
+            logger.debug(f"No local copy of {name}: {e}")
+        logger.info(f"Downloading the {name} speech model (once, large-v3 is about 3 GB)...")
+        return download_model(name)
 
     def _report_error(self, message: str):
         if self.on_error:
