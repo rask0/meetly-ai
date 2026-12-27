@@ -61,6 +61,7 @@ class MeetlyTrayApp:
         teams_monitor.on_meeting_end = self._on_meeting_end
 
         self._in_meeting = False
+        self._export_thread: Optional[threading.Thread] = None
         self._recording_lock = threading.Lock()  # prevents double-start / double-stop
 
     # ------------------------------------------------------------------
@@ -156,9 +157,17 @@ class MeetlyTrayApp:
         self.audio_capture.stop()
         # Run flush + export in a background thread so the tray UI stays
         # responsive while Whisper finishes processing the remaining queue.
-        threading.Thread(
+        self._export_thread = threading.Thread(
             target=self._flush_and_export, daemon=True, name="FlushExport"
-        ).start()
+        )
+        self._export_thread.start()
+
+    def finish_recording(self):
+        """Stop recording if needed and wait until the notes are saved. Used on quit."""
+        self._on_meeting_end()
+        if self._export_thread and self._export_thread.is_alive():
+            logger.info("Saving the meeting notes before closing...")
+            self._export_thread.join()
 
     def _flush_and_export(self):
         """Wait for all queued chunks to transcribe, then export notes."""

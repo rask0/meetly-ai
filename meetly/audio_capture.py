@@ -80,6 +80,7 @@ class AudioCapture:
 
         # 100 ms blocks at native rate
         blocksize = int(0.1 * native_rate)
+        resampler = Resampler(native_rate)
 
         def _callback(indata, frames, time_info, status):
             if status:
@@ -90,7 +91,7 @@ class AudioCapture:
             else:
                 mono = indata[:, 0].astype(np.float32)
             # Resample to 16 kHz
-            resampled = _resample(mono, native_rate, WHISPER_RATE)
+            resampled = resampler.process(mono)
             if self.on_audio_chunk:
                 self.on_audio_chunk(resampled)
 
@@ -140,25 +141,41 @@ class AudioCapture:
 
 
 # ------------------------------------------------------------------
-# Resampling (no external dependency — pure numpy)
+# Resampling (no external dependency - pure numpy)
 # ------------------------------------------------------------------
 
-def _resample(samples: np.ndarray, from_rate: int, to_rate: int) -> np.ndarray:
+class Resampler:
     """
-    Resample a 1-D float32 array from from_rate to to_rate using
-    linear interpolation. Good enough for speech; no scipy needed.
+    Converts a live stream to 16 kHz, block by block without seams.
+
+    Sounds above 8 kHz do not fit in 16 kHz audio and would come back as
+    distortion inside the speech range, so they are filtered out first.
     """
-    if from_rate == to_rate:
-        return samples
-    # Number of output samples
-    n_out = int(len(samples) * to_rate / from_rate)
-    if n_out == 0:
-        return np.zeros(0, dtype=np.float32)
-    # Positions in the input array corresponding to each output sample
-    x_old = np.linspace(0, len(samples) - 1, n_out)
-    x_int = x_old.astype(np.int32)
-    x_frac = (x_old - x_int).astype(np.float32)
-    # Clamp so we don't go out of bounds on the last sample
-    x_int_next = np.minimum(x_int + 1, len(samples) - 1)
-    resampled = samples[x_int] * (1.0 - x_frac) + samples[x_int_next] * x_frac
-    return resampled.astype(np.float32)
+
+    TAPS = 129
+    CUTOFF_HZ = 7200
+
+    def __init__(self, from_rate: int, to_rate: int = WHISPER_RATE):
+        self._passthrough = from_rate == to_rate
+        self._step = from_rate / to_rate
+        n = np.arange(self.TAPS) - (self.TAPS - 1) / 2
+        cutoff = 2 * self.CUTOFF_HZ / from_rate
+        kernel = np.sinc(cutoff * n) * np.hamming(self.TAPS)
+        self._kernel = (kernel / kernel.sum()).astype(np.float32)
+        self._history = np.zeros(self.TAPS - 1, dtype=np.float32)
+        self._last = np.zeros(1, dtype=np.float32)  # last filtered sample of the previous block
+        self._position = 1.0                        # next output, counted from _last
+
+    def process(self, samples: np.ndarray) -> np.ndarray:
+        if self._passthrough or not len(samples):
+            return samples
+        padded = np.concatenate([self._history, samples])
+        self._history = padded[-(self.TAPS - 1):]
+        filtered = np.concatenate([self._last, np.convolve(padded, self._kernel, mode="valid")])
+        self._last = filtered[-1:]
+
+        end = len(filtered) - 1
+        count = max(0, int(np.ceil((end - self._position) / self._step)))
+        positions = self._position + self._step * np.arange(count)
+        self._position += self._step * count - end
+        return np.interp(positions, np.arange(len(filtered)), filtered).astype(np.float32)

@@ -90,9 +90,10 @@ def main():
 
     def _shutdown(sig=None, frame=None):
         logger.info("Shutting down Meetly AI...")
+        teams_monitor.stop()  # first, so no new recording starts
+        app.finish_recording()
         audio_capture.stop()
         transcription_engine.stop()
-        teams_monitor.stop()
         app.stop()
 
     signal.signal(signal.SIGINT,  _shutdown)
