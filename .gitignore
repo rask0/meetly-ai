@@ -1,0 +1,24 @@
+# Meeting content stays on this computer
+output/
+logs/
+recordings/
+*.wav
+*.mp3
+*.m4a
+*.mp4
+
+# Speech models are downloaded, not stored here
+models/*
+!models/*.cmd
+*.bin
+*.pt
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+.pytest_cache/
+
+# Written while registering auto-start
+meetly_task.xml
