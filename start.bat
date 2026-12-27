@@ -14,7 +14,10 @@ echo [Meetly AI] Working dir: %CD%
 
 REM Launch Python with the project dir explicitly on PYTHONPATH
 SET "PYTHONPATH=%MEETLY_DIR%;%PYTHONPATH%"
-python "%MEETLY_DIR%\main.py" %*
+REM Use the app's own Python environment when there is one
+SET "MEETLY_PYTHON=python"
+IF EXIST "%MEETLY_DIR%\.venv\Scripts\python.exe" SET "MEETLY_PYTHON=%MEETLY_DIR%\.venv\Scripts\python.exe"
+"%MEETLY_PYTHON%" "%MEETLY_DIR%\main.py" %*
 
 IF %ERRORLEVEL% NEQ 0 (
     echo.
